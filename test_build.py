@@ -281,3 +281,38 @@ class TestRenderHtml:
     def test_club_name_on_cover(self):
         html = render_html("Test", "Author", "<p>Body</p>", [], None)
         assert "TGV Eintracht Beilstein 1823 e.V." in html
+
+
+# ---------------------------------------------------------------------------
+# build_docx
+# ---------------------------------------------------------------------------
+import zipfile  # noqa: E402
+
+from build import build_docx  # noqa: E402
+
+
+class TestBuildDocx:
+    def test_creates_real_docx_with_content(self, tmp_path):
+        md = tmp_path / "probe.md"
+        md.write_text(
+            "---\ntitle: Probeordnung\nauthor: Verein\npreface: Kurzfassung\n---\n\n"
+            "# Probeordnung\n\n## 1. Allgemeines\n\nDer Verein ist **gemeinnützig**.\n",
+            encoding="utf-8",
+        )
+        result = build_docx(md, tmp_path)
+        assert result.success, result.error
+        assert result.output == tmp_path / "probe.docx"
+        with zipfile.ZipFile(result.output) as z:
+            xml = z.read("word/document.xml").decode("utf-8")
+        assert "Probeordnung" in xml
+        assert "Allgemeines" in xml
+        assert "gemeinnützig" in xml
+        # the leading H1 is replaced by the title block, so it appears only once
+        assert xml.count("Probeordnung") == 1
+
+    def test_missing_frontmatter_reports_failure(self, tmp_path):
+        md = tmp_path / "kaputt.md"
+        md.write_text("# ohne Frontmatter\n", encoding="utf-8")
+        result = build_docx(md, tmp_path)
+        assert not result.success
+        assert not (tmp_path / "kaputt.docx").exists()

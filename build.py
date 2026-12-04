@@ -224,8 +224,50 @@ def build_document(md_path: Path, output_dir: Path) -> BuildResult:
         return BuildResult(source=md_path, output=None, success=False, error=str(e))
 
 
+def build_docx(md_path: Path, output_dir: Path) -> BuildResult:
+    """Build an editable Word file (.docx) from a Markdown source file.
+
+    Uses the pandoc binary bundled with pypandoc-binary, so no system
+    package is required in CI. The content is the same Markdown body that
+    feeds the PDF; the leading level-1 heading is replaced by the document
+    title block and the other headings move up one level.
+    """
+    try:
+        import pypandoc  # noqa: PLC0415
+
+        content = md_path.read_text(encoding="utf-8")
+        metadata, body = parse_frontmatter(content, md_path.name)
+        body = strip_latex_commands(body)
+        # The title is written by pandoc's title block, so drop the duplicate H1.
+        body = re.sub(r"\A\s*#\s+[^\n]*\n", "", body, count=1)
+
+        output_path = output_dir / f"{md_path.stem}.docx"
+        extra_args = [
+            "--shift-heading-level-by=-1",
+            "-M", f"title={metadata['title']}",
+            "-M", f"author={metadata.get('author', '')}",
+            "-M", "lang=de-DE",
+        ]
+        if metadata.get("preface"):
+            extra_args += ["-M", f"abstract={metadata['preface']}"]
+        pypandoc.convert_text(
+            body,
+            "docx",
+            format="markdown-smart-yaml_metadata_block",
+            outputfile=str(output_path),
+            extra_args=extra_args,
+        )
+
+        logger.info("✓ %s → %s", md_path.name, output_path.name)
+        return BuildResult(source=md_path, output=output_path, success=True)
+
+    except Exception as e:
+        logger.error("✗ %s (docx): %s", md_path.name, e)
+        return BuildResult(source=md_path, output=None, success=False, error=str(e))
+
+
 def build_all() -> None:
-    """Discover all .md files in project root and build PDFs."""
+    """Discover all .md files in project root and build PDFs and Word files."""
     output_dir = ROOT / "dist"
     output_dir.mkdir(exist_ok=True)
 
@@ -236,6 +278,7 @@ def build_all() -> None:
 
     logger.info("Building %d documents...", len(md_files))
     results = [build_document(f, output_dir) for f in md_files]
+    results += [build_docx(f, output_dir) for f in md_files]
 
     successes = [r for r in results if r.success]
     failures = [r for r in results if not r.success]
@@ -246,7 +289,7 @@ def build_all() -> None:
         for f in failures:
             print(f"  FAIL: {f.source.name} — {f.error}")
         sys.exit(1)
-    print(f"  PDFs in: {output_dir}/")
+    print(f"  PDFs and Word files in: {output_dir}/")
     print(f"{'='*40}")
 
 
